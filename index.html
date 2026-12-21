@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Listings Database</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e7ec; --accent:#1f6feb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:16px 24px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:20px; flex:1; }
+  nav button { border:1px solid var(--line); background:var(--card); padding:8px 14px; border-radius:8px; cursor:pointer; font:inherit; }
+  nav button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+  main { max-width:1200px; margin:0 auto; padding:24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:20px; }
+  .hidden { display:none; }
+  form.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  label { display:flex; flex-direction:column; font-size:13px; color:var(--muted); gap:4px; }
+  input, select, textarea { font:inherit; color:var(--ink); padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  textarea { min-height:38px; resize:vertical; }
+  .wide { grid-column:1/-1; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .btn { border:0; background:var(--accent); color:#fff; padding:9px 16px; border-radius:8px; cursor:pointer; font:inherit; }
+  .btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  .btn.danger { background:transparent; color:#b42318; border:1px solid #f0c1bc; padding:4px 10px; }
+  .btn.small { padding:4px 10px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); cursor:pointer; user-select:none; }
+  td.num { font-variant-numeric:tabular-nums; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; background:#eef4ff; color:#1849a9; }
+  .stats { display:flex; gap:24px; flex-wrap:wrap; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { color:var(--muted); font-size:13px; }
+  .empty { color:var(--muted); text-align:center; padding:24px; }
+  .table-wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>My Listings Database</h1>
+  <nav>
+    <button data-tab="db" class="active">My Database</button>
+    <button data-tab="live">Live Listings</button>
+  </nav>
+</header>
+
+<main>
+  <!-- Personal database -->
+  <section id="tab-db">
+    <div class="card stats" id="stats"></div>
+
+    <div class="card">
+      <h2 style="margin-top:0" id="form-title">Add a record</h2>
+      <form id="form" class="grid">
+        <input type="hidden" name="id">
+        <label>Address *<input name="address" required></label>
+        <label>Unit<input name="unit"></label>
+        <label>Neighborhood / City<input name="area"></label>
+        <label>Rent / Price ($)<input name="price" type="number" min="0" step="1"></label>
+        <label>Beds<input name="beds" type="number" min="0" step="0.5"></label>
+        <label>Baths<input name="baths" type="number" min="0" step="0.5"></label>
+        <label>Available<input name="available" type="date"></label>
+        <label>Status
+          <select name="status">
+            <option>Active</option><option>Showing</option><option>Applied</option>
+            <option>Leased / Sold</option><option>Off market</option>
+          </select>
+        </label>
+        <label>Contact name<input name="contact"></label>
+        <label>Contact phone / email<input name="contactInfo"></label>
+        <label>YGL listing ID / link<input name="link"></label>
+        <label class="wide">Notes<textarea name="notes"></textarea></label>
+        <div class="actions wide">
+          <button class="btn" type="submit" id="save-btn">Save record</button>
+          <button class="btn ghost" type="button" id="cancel-btn" hidden>Cancel edit</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="actions" style="margin-bottom:12px">
+        <input id="search" placeholder="Search address, area, contact, notes…" style="flex:1;min-width:200px">
+        <select id="filter-status"><option value="">All statuses</option></select>
+        <button class="btn ghost" id="export-csv">Export CSV</button>
+        <button class="btn ghost" id="export-json">Backup (JSON)</button>
+        <label class="btn ghost" style="flex-direction:row;color:var(--accent)">Import
+          <input type="file" id="import" accept=".json,.csv" hidden></label>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th data-sort="address">Address</th><th data-sort="area">Area</th>
+            <th data-sort="price">Price</th><th data-sort="beds">Beds/Baths</th>
+            <th data-sort="available">Available</th><th data-sort="status">Status</th>
+            <th data-sort="contact">Contact</th><th>Notes</th><th></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Live YouGotListings widget -->
+  <section id="tab-live" class="hidden">
+    <div class="card">
+      <p style="margin-top:0;color:var(--muted)">Live listings from YouGotListings (agent 120983). Spot one you like? Switch to <b>My Database</b> and add it.</p>
+      <div id="ygl-widget"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const KEY = 'my-listings-db-v1';
+  const STATUSES = ['Active','Showing','Applied','Leased / Sold','Off market'];
+  const FIELDS = ['address','unit','area','price','beds','baths','available','status','contact','contactInfo','link','notes'];
+  let db = JSON.parse(localStorage.getItem(KEY) || '[]');
+  let sortKey = 'address', sortDir = 1;
+
+  const $ = s => document.querySelector(s);
+  const form = $('#form');
+  const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const money = n => n === '' || n == null ? '' : '$' + Number(n).toLocaleString();
+
+  STATUSES.forEach(s => $('#filter-status').insertAdjacentHTML('beforeend', `<option>${s}</option>`));
+
+  // Tabs; the widget script loads only when its tab is first opened
+  let widgetLoaded = false;
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
+    $('#tab-db').classList.toggle('hidden', b.dataset.tab !== 'db');
+    $('#tab-live').classList.toggle('hidden', b.dataset.tab !== 'live');
+    if (b.dataset.tab === 'live' && !widgetLoaded) {
+      widgetLoaded = true;
+      const s = document.createElement('script');
+      s.src = 'https://www.yougotlistings.com/client/scriptGenerator?agent_id=120983&auto_resize=1';
+      s.onerror = () => $('#ygl-widget').innerHTML = '<p class="empty">The listings widget could not load. Check your connection, or confirm this site is allowed for your YouGotListings account.</p>';
+      // The YGL script may write content where it is placed, so insert it inside the container
+      $('#ygl-widget').appendChild(s);
+    }
+  });
+
+  function render() {
+    const q = $('#search').value.toLowerCase().trim();
+    const st = $('#filter-status').value;
+    const rows = db
+      .filter(r => !st || r.status === st)
+      .filter(r => !q || FIELDS.some(f => String(r[f] ?? '').toLowerCase().includes(q)))
+      .sort((a, b) => {
+        const x = a[sortKey] ?? '', y = b[sortKey] ?? '';
+        const nx = parseFloat(x), ny = parseFloat(y);
+        return (!isNaN(nx) && !isNaN(ny) ? nx - ny : String(x).localeCompare(String(y))) * sortDir;
+      });
+
+    $('#rows').innerHTML = rows.length ? rows.map(r => `
+      <tr>
+        <td><b>${esc(r.address)}</b>${r.unit ? ' #' + esc(r.unit) : ''}
+          ${r.link ? `<br><small>${/^https?:\/\//.test(r.link) ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">listing</a>` : 'ID ' + esc(r.link)}</small>` : ''}</td>
+        <td>${esc(r.area)}</td>
+        <td class="num">${money(r.price)}</td>
+        <td class="num">${esc(r.beds)}${r.baths !== '' && r.baths != null ? ' / ' + esc(r.baths) : ''}</td>
+        <td>${esc(r.available)}</td>
+        <td><span class="pill">${esc(r.status)}</span></td>
+        <td>${esc(r.contact)}${r.contactInfo ? '<br><small>' + esc(r.contactInfo) + '</small>' : ''}</td>
+        <td style="max-width:260px"><small>${esc(r.notes)}</small></td>
+        <td class="actions"><button class="btn ghost small" data-edit="${r.id}">Edit</button>
+            <button class="btn danger" data-del="${r.id}">Delete</button></td>
+      </tr>`).join('')
+      : `<tr><td colspan="9" class="empty">${db.length ? 'No records match.' : 'No records yet. Add your first one above.'}</td></tr>`;
+
+    const prices = db.map(r => Number(r.price)).filter(n => n > 0);
+    const avg = prices.length ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length) : 0;
+    $('#stats').innerHTML = [
+      ['Total records', db.length],
+      ['Active', db.filter(r => r.status === 'Active').length],
+      ['Showing / Applied', db.filter(r => r.status === 'Showing' || r.status === 'Applied').length],
+      ['Average price', avg ? money(avg) : '—'],
+    ].map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('');
+  }
+
+  form.onsubmit = e => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    if (data.id) {
+      db = db.map(r => r.id === data.id ? { ...r, ...data, updated: new Date().toISOString() } : r);
+    } else {
+      db.push({ ...data, id: crypto.randomUUID(), created: new Date().toISOString() });
+    }
+    save(); resetForm(); render();
+  };
+
+  function resetForm() {
+    form.reset(); form.id.value = '';
+    $('#form-title').textContent = 'Add a record';
+    $('#save-btn').textContent = 'Save record';
+    $('#cancel-btn').hidden = true;
+  }
+  $('#cancel-btn').onclick = resetForm;
+
+  $('#rows').onclick = e => {
+    const ed = e.target.dataset.edit, del = e.target.dataset.del;
+    if (ed) {
+      const r = db.find(x => x.id === ed);
+      ['id', ...FIELDS].forEach(f => form[f].value = r[f] ?? '');
+      $('#form-title').textContent = 'Edit record';
+      $('#save-btn').textContent = 'Update record';
+      $('#cancel-btn').hidden = false;
+      form.scrollIntoView({ behavior: 'smooth' });
+    }
+    if (del && confirm('Delete this record?')) { db = db.filter(x => x.id !== del); save(); render(); }
+  };
+
+  document.querySelectorAll('th[data-sort]').forEach(th => th.onclick = () => {
+    sortDir = sortKey === th.dataset.sort ? -sortDir : 1; sortKey = th.dataset.sort; render();
+  });
+  $('#search').oninput = render;
+  $('#filter-status').onchange = render;
+
+  // Export / import
+  const download = (name, text, type) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const csvCell = v => /[",\n]/.test(String(v ?? '')) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? '');
+  $('#export-csv').onclick = () =>
+    download('my-listings.csv', [FIELDS.join(','), ...db.map(r => FIELDS.map(f => csvCell(r[f])).join(','))].join('\n'), 'text/csv');
+  $('#export-json').onclick = () => download('my-listings-backup.json', JSON.stringify(db, null, 2), 'application/json');
+
+  function parseCSV(text) {
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    const [head, ...body] = rows;
+    return body.filter(r => r.some(Boolean)).map(r => Object.fromEntries(head.map((h, i) => [h.trim(), r[i] ?? ''])));
+  }
+  $('#import').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    const text = await file.text();
+    try {
+      const recs = file.name.endsWith('.json') ? JSON.parse(text) : parseCSV(text);
+      const clean = recs.filter(r => r && r.address).map(r => ({ ...r, id: r.id || crypto.randomUUID() }));
+      const ids = new Set(db.map(r => r.id));
+      db.push(...clean.filter(r => !ids.has(r.id)));
+      save(); render(); alert(`Imported ${clean.length} record(s).`);
+    } catch { alert('Could not read that file.'); }
+    e.target.value = '';
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>
