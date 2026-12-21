@@ -41,6 +41,7 @@
 <header>
   <h1>My Listings Database</h1>
   <nav>
+    <button data-tab="avail">Available Now</button>
     <button data-tab="db" class="active">My Database</button>
     <button data-tab="live">Live Listings</button>
   </nav>
@@ -49,6 +50,7 @@
 <main>
   <!-- Personal database -->
   <section id="tab-db">
+    <div class="card" id="sync-banner"></div>
     <div class="card stats" id="stats"></div>
 
     <div class="card">
@@ -102,6 +104,23 @@
     </div>
   </section>
 
+  <!-- Current availability from the daily YouGotListings sync -->
+  <section id="tab-avail" class="hidden">
+    <div class="card">
+      <div class="actions" style="margin-bottom:12px">
+        <div style="flex:1" id="avail-meta"></div>
+        <input id="avail-search" placeholder="Search address or area…" style="min-width:200px">
+        <button class="btn ghost" id="add-all">Add all to my database</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Address</th><th>Area</th><th>Price</th><th>Beds/Baths</th><th>Available</th><th>Status</th><th></th></tr></thead>
+          <tbody id="avail-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
   <!-- Live YouGotListings widget -->
   <section id="tab-live" class="hidden">
     <div class="card">
@@ -131,8 +150,7 @@
   let widgetLoaded = false;
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
     document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x === b));
-    $('#tab-db').classList.toggle('hidden', b.dataset.tab !== 'db');
-    $('#tab-live').classList.toggle('hidden', b.dataset.tab !== 'live');
+    ['db', 'avail', 'live'].forEach(t => $('#tab-' + t).classList.toggle('hidden', b.dataset.tab !== t));
     if (b.dataset.tab === 'live' && !widgetLoaded) {
       widgetLoaded = true;
       const s = document.createElement('script');
@@ -257,7 +275,94 @@
     e.target.value = '';
   };
 
+  // ---- Daily sync with YouGotListings (data/listings.json, refreshed each morning by a GitHub Action) ----
+  let feed = { syncedAt: null, listings: [] };
+  const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const ygId = r => r.yglId || (/^\d+$/.test(String(r.link || '').trim()) ? String(r.link).trim() : '');
+  const sameUnit = (r, l) => norm(r.address) === norm(l.address) && norm(r.unit) === norm(l.unit);
+  const fromFeed = l => ({ address: l.address, unit: l.unit, area: l.area, price: l.price, beds: l.beds, baths: l.baths,
+    available: l.available, status: l.status, link: l.yglId, yglId: l.yglId, contact: '', contactInfo: '', notes: '' });
+
+  // Bring every record that matches a YGL listing in line with today's feed.
+  function reconcile() {
+    if (!feed.syncedAt) return 0;
+    const byId = new Map(feed.listings.map(l => [String(l.yglId), l]));
+    let changed = 0;
+    db = db.map(r => {
+      const id = ygId(r);
+      const l = (id && byId.get(id)) || feed.listings.find(x => sameUnit(r, x));
+      if (l) {
+        const next = { ...r, yglId: l.yglId, link: r.link || l.yglId, available: l.available || r.available,
+          price: l.price || r.price, beds: l.beds || r.beds, baths: l.baths || r.baths, status: l.status, lastSynced: feed.syncedAt };
+        if (['available', 'price', 'beds', 'baths', 'status'].some(f => String(next[f] ?? '') !== String(r[f] ?? ''))) changed++;
+        return next;
+      }
+      // Was a YGL listing but no longer in the feed: it is off the market (keep a manual "Leased / Sold").
+      if (id && r.status !== 'Leased / Sold' && r.status !== 'Off market') { changed++; return { ...r, status: 'Off market', lastSynced: feed.syncedAt }; }
+      return r;
+    });
+    if (changed) save();
+    return changed;
+  }
+
+  function renderSync(changed) {
+    const when = feed.syncedAt ? new Date(feed.syncedAt) : null;
+    const stale = when && (Date.now() - when) > 36 * 3600 * 1000;
+    $('#sync-banner').innerHTML = when
+      ? `<b>Availability synced with YouGotListings</b> on ${when.toLocaleString()} — ${feed.listings.length} current listings.
+         ${changed ? `<br>${changed} of your records were updated to match.` : ''}
+         ${stale ? '<br><span style="color:#b42318">This sync is more than a day old. Check the “Daily listings sync” job in GitHub Actions.</span>' : ''}`
+      : `<b>Waiting for the first daily sync.</b> <span style="color:var(--muted)">Once the YouGotListings API key is added to the repository, availability updates here every morning.</span>`;
+    $('#sync-banner').style.borderColor = stale ? '#f0c1bc' : '';
+  }
+
+  function renderAvail() {
+    const q = $('#avail-search').value.toLowerCase().trim();
+    const have = new Set(db.map(ygId).filter(Boolean));
+    const rows = feed.listings
+      .filter(l => !q || [l.address, l.unit, l.area, l.city].some(v => String(v || '').toLowerCase().includes(q)))
+      .sort((a, b) => String(a.available || '9999').localeCompare(String(b.available || '9999')));
+    $('#avail-meta').innerHTML = feed.syncedAt
+      ? `<b>${feed.listings.length}</b> listings as of ${new Date(feed.syncedAt).toLocaleString()}`
+      : '<span style="color:var(--muted)">No synced listings yet.</span>';
+    $('#avail-rows').innerHTML = rows.length ? rows.map(l => `
+      <tr>
+        <td><b>${esc(l.address)}</b>${l.unit ? ' #' + esc(l.unit) : ''}<br><small>ID ${esc(l.yglId)}</small></td>
+        <td>${esc(l.area)}</td>
+        <td class="num">${money(l.price)}</td>
+        <td class="num">${esc(l.beds)}${l.baths ? ' / ' + esc(l.baths) : ''}</td>
+        <td>${esc(l.available) || 'Now'}</td>
+        <td><span class="pill">${esc(l.status)}</span></td>
+        <td>${have.has(String(l.yglId)) ? '<small>In my database</small>' : `<button class="btn ghost small" data-add="${esc(l.yglId)}">Add</button>`}</td>
+      </tr>`).join('') : `<tr><td colspan="7" class="empty">${feed.syncedAt ? 'No listings match.' : 'No synced listings yet.'}</td></tr>`;
+  }
+
+  function addFromFeed(ids) {
+    const have = new Set(db.map(ygId).filter(Boolean));
+    const toAdd = feed.listings.filter(l => ids.includes(String(l.yglId)) && !have.has(String(l.yglId)));
+    toAdd.forEach(l => db.push({ ...fromFeed(l), id: crypto.randomUUID(), created: new Date().toISOString(), lastSynced: feed.syncedAt }));
+    if (toAdd.length) { save(); render(); renderAvail(); }
+    return toAdd.length;
+  }
+  $('#avail-rows').onclick = e => { if (e.target.dataset.add) addFromFeed([e.target.dataset.add]); };
+  $('#add-all').onclick = () => alert(`Added ${addFromFeed(feed.listings.map(l => String(l.yglId)))} listing(s).`);
+  $('#avail-search').oninput = renderAvail;
+
+  async function loadFeed() {
+    try {
+      const res = await fetch('data/listings.json?t=' + Date.now(), { cache: 'no-store' });
+      if (res.ok) feed = await res.json();
+    } catch { /* opened as a local file or offline: keep working with saved data */ }
+    feed.listings = feed.listings || [];
+    const changed = reconcile();
+    renderSync(changed); render(); renderAvail();
+  }
+
   render();
+  loadFeed();
+  // If the page stays open, pick up the next daily sync without a reload.
+  setInterval(loadFeed, 60 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadFeed(); });
 })();
 </script>
 </body>
