@@ -4,9 +4,7 @@
 import { writeFile, readFile } from 'node:fs/promises';
 
 const KEY = process.env.YGL_API_KEY;
-const ENDPOINTS = process.env.YGL_API_URL
-  ? [process.env.YGL_API_URL]
-  : ['https://api.ygl.is/rentals/search.php', 'https://www.yougotlistings.com/api/rentals/search.php'];
+const ENDPOINT = process.env.YGL_API_URL || 'https://www.yougotlistings.com/api/rentals/search.php';
 const PAGE_SIZE = 50;
 
 // Minimal XML reader: returns the inner text of every <tag>…</tag> in a block.
@@ -54,26 +52,21 @@ export function parseListings(xml) {
 }
 
 async function fetchAll() {
-  let lastErr;
-  for (const base of ENDPOINTS) {
-    try {
-      const all = [];
-      for (let page = 1; page <= 100; page++) {
-        const url = `${base}?key=${encodeURIComponent(KEY)}&page_count=${PAGE_SIZE}&page_index=${page}`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status} from ${base}`);
-        const xml = await res.text();
-        const code = (xml.match(/responseCode="(\d+)"/) || [])[1];
-        if (code && code !== '300') throw new Error(`YGL responseCode ${code}: ${field(xml, 'Error', 'Message') || 'see API docs'}`);
-        const items = parseListings(xml);
-        all.push(...items);
-        const pages = Number((xml.match(/<Listings[^>]*\bpageCount="(\d+)"/) || [])[1] || 0);
-        if (items.length < PAGE_SIZE || (pages && page >= pages)) break;
-      }
-      return all;
-    } catch (e) { lastErr = e; console.warn(`Failed with ${base}: ${e.message}`); }
+  const all = [];
+  for (let page = 1; page <= 100; page++) {
+    const url = `${ENDPOINT}?key=${encodeURIComponent(KEY)}&page_count=${PAGE_SIZE}&page_index=${page}`;
+    const res = await fetch(url);
+    const xml = await res.text();
+    // YGL answers errors as XML, e.g. <YGLResponse responseCode="401" code="api_key_invalid"><Error>Invalid key.</Error>
+    const code = (xml.match(/responseCode="(\d+)"/) || [])[1];
+    if (!res.ok || (code && code !== '300')) {
+      throw new Error(`YouGotListings API error ${code || res.status}: ${field(xml, 'Error', 'Message') || res.statusText}`);
+    }
+    const items = parseListings(xml);
+    all.push(...items);
+    if (items.length < PAGE_SIZE) break;
   }
-  throw lastErr;
+  return all;
 }
 
 const isMain = import.meta.url === `file://${process.argv[1]}`;
